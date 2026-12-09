@@ -7,6 +7,8 @@ export const DEFAULT_MAX_LEVEL = 15;
 export const DEFAULT_HAND_LIMIT = 5;
 export const UDP_PORT = 9999;
 export const TCP_BASE_PORT = 4000;
+export const JANELA_MS = 20_000;
+export const CARTAS_AO_VOLTAR = 3;
 
 // ============================================================================
 // DECK TYPES
@@ -15,7 +17,20 @@ export const TCP_BASE_PORT = 4000;
 export type DeckKind = "doors" | "treasures";
 export type CardTier = 1 | 2 | 3;
 
-export type DoorCardType = "monster" | "curse" | "event";
+export type Slot = "cabeca" | "corpo" | "pes" | "mao" | "duas_maos" | "acessorio";
+export type ClassName =
+  | "Guerreiro"
+  | "Cavaleiro"
+  | "Ladrão"
+  | "Bardo"
+  | "Patrulheiro"
+  | "Caçador"
+  | "Mago"
+  | "Bruxo"
+  | "Clérigo"
+  | "Xamã";
+
+export type DoorCardType = "monster" | "curse" | "event" | "class";
 export type TreasureCardType = "item" | "inst" | "levelup";
 export type CardType = DoorCardType | TreasureCardType;
 
@@ -29,9 +44,20 @@ export interface MonsterCard {
   reward: string;
   penalty?: string;
   text: string;
+  tags?: string[];
 }
 
-export interface CurseCard {
+// Mechanical effect of a curse or event. `effect` is display text only.
+// `lose` with `levels` is either/or: lose the item; with nothing equipped, lose the levels.
+export interface DoorEffect {
+  levels?: number; // +gain / -loss (minimum level 1)
+  treasures?: number; // treasures drawn
+  lose?: "best" | "all"; // equipped items lost
+  combat?: number; // power modifier for the player's next combat
+  loseClass?: boolean; // the player loses their class card
+}
+
+export interface CurseCard extends DoorEffect {
   id: string;
   tier: CardTier;
   type: "curse";
@@ -40,7 +66,7 @@ export interface CurseCard {
   text?: string;
 }
 
-export interface EventCard {
+export interface EventCard extends DoorEffect {
   id: string;
   tier: CardTier;
   type: "event";
@@ -49,7 +75,15 @@ export interface EventCard {
   text?: string;
 }
 
-export type DoorCard = MonsterCard | CurseCard | EventCard;
+export interface ClassCard {
+  id: string;
+  tier: CardTier;
+  type: "class";
+  name: ClassName;
+  text: string;
+}
+
+export type DoorCard = MonsterCard | CurseCard | EventCard | ClassCard;
 
 export interface ItemCard {
   id: string;
@@ -58,6 +92,7 @@ export interface ItemCard {
   name: string;
   bonus: number;
   text: string;
+  slot: Slot;
 }
 
 export interface InstantCard {
@@ -67,6 +102,10 @@ export interface InstantCard {
   name: string;
   effect: string;
   text?: string;
+  bonus?: number; // added to the fighting player's side
+  monster?: number; // added to the monster (counts as the fight's one modifier)
+  escape?: boolean; // attacker escapes the fight
+  winUpTo?: number; // attacker wins if the monster level is at most this
 }
 
 export interface LevelUpCard {
@@ -76,6 +115,7 @@ export interface LevelUpCard {
   name: string;
   effect: string;
   text?: string;
+  levels?: number; // default 1
 }
 
 export type TreasureCard = ItemCard | InstantCard | LevelUpCard;
@@ -105,6 +145,12 @@ export type GamePhase =
 
 export type LobbyStatus = "OPEN" | "IN_GAME" | "FULL";
 
+// A curse that changes the player's power in their next combat
+export interface Maldicao {
+  nome: string;
+  combate: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -113,6 +159,11 @@ export interface Player {
   equipped: ItemCard[];
   isDead: boolean;
   levelUpsThisTurn: number;
+  maldicoes?: Maldicao[]; // curses waiting for the player's next combat
+  classe?: ClassCard;
+  usosCombate: string[]; // abilities used in the current fight
+  usosTurno: string[]; // abilities used in the current turn
+  avisoLimite?: boolean;
 }
 
 export interface FightState {
@@ -125,6 +176,12 @@ export interface FightState {
   playerPower: number;
   helperPower?: number;
   monsterPower: number;
+  monsterBonus: number;
+  monstroExtra?: MonsterCard; // put in by another player with atrapalhar (max 1 per fight)
+  ultimaMudanca: number;
+  passaram: string[];
+  provocado: boolean;
+  perdeu?: boolean;
 }
 
 export interface GameState {
@@ -139,6 +196,7 @@ export interface GameState {
   doorsDiscard: Card[];
   treasuresDiscard: Card[];
   fight?: FightState;
+  ultimaPorta?: { vez: number; carta: Card }; // the last Door card opened; vez counts the openings
   maxLevel: number;
   foughtThisTurn: boolean;
 }
@@ -175,7 +233,7 @@ export interface JoinMessage {
   t: "JOIN";
   lobbyId: string;
   name: string;
-  password: string;
+  proof: string; // HMAC-SHA256(SHA-256(password), nonce from CHALLENGE), hex
 }
 
 export interface RejoinMessage {
@@ -200,8 +258,12 @@ export interface ActionMessage {
     | "LEVELUP"
     | "DISCARD"
     | "LOOT"
-    | "END";
+    | "END"
+    | "HAB"
+    | "ATRAPALHAR"
+    | "PASSO";
   cardId?: string;
+  cardIds?: string[];
   target?: string;
   offer?: string;
   value?: number;
@@ -227,6 +289,11 @@ export interface PingMessage {
   t: "PING";
 }
 
+// The room leader starts the game from a client (online rooms have no one at the server console)
+export interface StartMessage {
+  t: "START";
+}
+
 export type ClientMessage =
   | JoinMessage
   | RejoinMessage
@@ -234,7 +301,8 @@ export type ClientMessage =
   | ChatMessage
   | WhisperMessage
   | ResyncMessage
-  | PingMessage;
+  | PingMessage
+  | StartMessage;
 
 export interface WelcomeMessage {
   t: "WELCOME";
@@ -261,8 +329,12 @@ export interface StateMessage {
     handSize: number;
     equipped: ItemCard[];
     isDead: boolean;
+    classe?: ClassName;
+    classeCodigo?: string; // the class card's code, to find its art
+    maldicoes?: Maldicao[];
   }>;
   fight?: FightState;
+  ultimaPorta?: { vez: number; carta: Card };
   turnOrder: string[];
   currentTurnIndex: number;
   yourHand?: Card[]; // Only sent to the specific player
@@ -289,7 +361,14 @@ export interface PongMessage {
   t: "PONG";
 }
 
+// First message on every TCP connection; JOIN must answer it with a proof.
+export interface ChallengeMessage {
+  t: "CHALLENGE";
+  nonce: string; // random, hex
+}
+
 export type ServerMessage =
+  | ChallengeMessage
   | WelcomeMessage
   | StateMessage
   | EventMessage

@@ -14,8 +14,10 @@ export class ClientDiscovery {
   private expirationInterval?: NodeJS.Timeout;
   private powershellReceiver?: PowerShellBeaconReceiver;
 
-  constructor() {
-    this.socket = dgram.createSocket("udp4");
+  constructor(private port: number = UDP_PORT) {
+    // reuseAddr lets several clients on one machine bind the port; each gets every broadcast beacon.
+    // reusePort is not used: it fails with ENOTSUP on macOS and load-balances datagrams on Linux.
+    this.socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
 
     // Initialize PowerShell receiver if in WSL
     if (isWSL()) {
@@ -27,34 +29,33 @@ export class ClientDiscovery {
         const beacon = JSON.parse(msg.toString()) as BeaconMessage;
         this.handleBeacon(beacon, rinfo.address);
       } catch (err) {
-        console.log(`[Discovery] Received non-JSON message from ${rinfo.address}:${rinfo.port}`);
+        console.log(`[Descoberta] Mensagem não JSON recebida de ${rinfo.address}:${rinfo.port}`);
       }
     });
 
     this.socket.on("error", (err) => {
-      console.error(`[Discovery] Socket error:`, err);
+      console.error(`[Descoberta] Erro no socket:`, err);
     });
   }
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.socket.on("error", (err) => {
-        console.error(`[Discovery] Failed to bind to UDP port ${UDP_PORT}:`, err.message);
+        console.error(`[Descoberta] Falha ao abrir a porta UDP ${this.port}:`, err.message);
         reject(err);
       });
 
-      // Use exclusive: false to allow multiple clients on same machine
       this.socket.bind({
-        port: UDP_PORT,
+        port: this.port,
         address: "0.0.0.0",
         exclusive: false,
       }, () => {
-        console.log(`[Discovery] Listening for lobbies on UDP port ${UDP_PORT}...`);
+        console.log(`[Descoberta] Procurando salas na porta UDP ${this.port}...`);
         this.expirationInterval = setInterval(() => this.expireLobbies(), 3000);
 
         // Start PowerShell receiver if in WSL
         if (this.powershellReceiver) {
-          this.powershellReceiver.start(UDP_PORT, (beacon) => {
+          this.powershellReceiver.start(this.port, (beacon) => {
             this.handleBeacon(beacon, "PowerShell");
           });
         }
@@ -96,7 +97,7 @@ export class ClientDiscovery {
 
       // Only log when discovering a NEW lobby
       if (isNew) {
-        console.log(`[Discovery] Found lobby: ${beacon.code} @ ${beacon.host}:${beacon.port}`);
+        console.log(`[Descoberta] Sala encontrada: ${beacon.code} @ ${beacon.host}:${beacon.port}`);
       }
     }
   }

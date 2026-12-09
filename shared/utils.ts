@@ -3,7 +3,8 @@
 // ============================================================================
 
 import * as crypto from "crypto";
-import type { Player, ItemCard } from "./types.js";
+import type { FightState, Player } from "./types.js";
+import { bonusDeClasse } from "./classes.js";
 
 /**
  * Calculate player's total power
@@ -13,17 +14,33 @@ export function calculatePower(player: Player): number {
   for (const item of player.equipped) {
     power += item.bonus;
   }
+  power += bonusDeClasse(player.equipped, player.classe?.name);
   return power;
+}
+
+// Monster side of a fight: level, modifier, hinder bonuses and the extra monster
+export function poderDoMonstro(f: FightState): number {
+  return f.monsterPower + f.modifiers + f.monsterBonus + (f.monstroExtra?.level ?? 0);
 }
 
 /**
  * Generate a random 4-character alphanumeric code
  */
+// The d20 roll line: the server writes it, the client reads it back to draw the dice
+export function linhaD20(rotulo: string, monstros: string[], dadoMonstro: number, jogador: string, dado: number): string {
+  return `${rotulo} no d20: ${monstros.join(" e ")} ${monstros.length > 1 ? "tiraram" : "tirou"} ${dadoMonstro} e @${jogador} tirou ${dado}.`;
+}
+
+export function lerD20(linha: string): { monstros: string; dadoMonstro: number; jogador: string; dado: number } | undefined {
+  const m = /^\S+ no d20: (.+) (?:tirou|tiraram) (\d+) e @(.+) tirou (\d+)\.$/.exec(linha);
+  return m ? { monstros: m[1], dadoMonstro: Number(m[2]), jogador: m[3], dado: Number(m[4]) } : undefined;
+}
+
 export function generateLobbyCode(): string {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   let code = "";
   for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+    code += chars[crypto.randomInt(chars.length)];
   }
   return code;
 }
@@ -32,13 +49,20 @@ export function generateLobbyCode(): string {
  * Generate a random lobby ID
  */
 export function generateLobbyId(): string {
-  const part1 = Math.floor(Math.random() * 0xffff)
+  const part1 = crypto.randomInt(0x10000)
     .toString(16)
     .padStart(4, "0");
-  const part2 = Math.floor(Math.random() * 0xffff)
+  const part2 = crypto.randomInt(0x10000)
     .toString(16)
     .padStart(4, "0");
   return `${part1}-${part2}`;
+}
+
+/**
+ * Generate an unguessable reconnection session token
+ */
+export function generateSessionToken(): string {
+  return crypto.randomUUID();
 }
 
 /**
@@ -100,30 +124,6 @@ export async function hashPassword(password: string): Promise<string> {
   const hash = crypto.createHash("sha256");
   hash.update(password);
   return hash.digest("hex");
-}
-
-/**
- * Format card for display
- */
-export function formatCard(
-  card: any,
-  index?: number
-): string {
-  const prefix = index !== undefined ? `[${index}] ` : "";
-  
-  if (card.type === "monster") {
-    return `${prefix}${card.name} (Lvl ${card.level}, ${card.treasures}T) - ${card.text}`;
-  } else if (card.type === "item") {
-    return `${prefix}${card.name} (+${card.bonus}) - ${card.text}`;
-  } else if (card.type === "curse" || card.type === "event") {
-    return `${prefix}${card.name} - ${card.effect}`;
-  } else if (card.type === "inst") {
-    return `${prefix}${card.name} - ${card.effect}`;
-  } else if (card.type === "levelup") {
-    return `${prefix}${card.name} - ${card.effect}`;
-  }
-  
-  return `${prefix}${card.name}`;
 }
 
 /**

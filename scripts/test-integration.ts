@@ -57,7 +57,8 @@ async function runIntegrationTests() {
       playerNames,
       doorDeck,
       treasureDeck,
-      lobby.manifest
+      lobby.manifest,
+      { janelaMs: 0 } // scripted players never pass: no combat window
     );
     console.log(`✓ Game created with ${playerIds.length} players\n`);
 
@@ -219,7 +220,7 @@ async function runIntegrationTests() {
 
     return true;
   } catch (error) {
-    console.error("\n❌ Test Failed:");
+    console.error("\nTest Failed:");
     console.error((error as Error).message);
     console.error((error as Error).stack);
     return false;

@@ -4,6 +4,7 @@
 
 import * as net from "net";
 import type { ServerMessage, ClientMessage } from "../shared/types.js";
+import { joinProof } from "../shared/auth.js";
 
 export class GameClient {
   private socket?: net.Socket;
@@ -17,11 +18,12 @@ export class GameClient {
   private sessionToken?: string;
   private lobbyId?: string;
   private playerName?: string;
-  private password?: string;
+  private passwordHash?: string;
   private pingInterval?: NodeJS.Timeout;
 
   onMessage?: (message: ServerMessage) => void;
   onConnect?: () => void;
+  onChallenge?: (nonce: string) => void; // server's first message on each connection
   onDisconnect?: () => void;
 
   constructor(host: string, port: number) {
@@ -34,7 +36,6 @@ export class GameClient {
       this.socket = net.createConnection(
         { host: this.host, port: this.port },
         () => {
-          this.reconnectAttempts = 0;
           this.startPingInterval();
           if (this.onConnect) {
             this.onConnect();
@@ -67,8 +68,8 @@ export class GameClient {
     return false;
   }
 
-  sendJoin(lobbyId: string, name: string, password: string): void {
-    this.send({ t: "JOIN", lobbyId, name, password });
+  sendJoin(lobbyId: string, name: string, passwordHash: string, nonce: string): void {
+    this.send({ t: "JOIN", lobbyId, name, proof: joinProof(passwordHash, nonce) });
   }
 
   clearSession(): void {
@@ -97,10 +98,10 @@ export class GameClient {
     this.sessionToken = token;
   }
 
-  setConnectionInfo(lobbyId: string, name: string, password: string): void {
+  setConnectionInfo(lobbyId: string, name: string, passwordHash: string): void {
     this.lobbyId = lobbyId;
     this.playerName = name;
-    this.password = password;
+    this.passwordHash = passwordHash;
   }
 
   private handleData(data: Buffer): void {
@@ -113,11 +114,18 @@ export class GameClient {
 
       try {
         const message = JSON.parse(line) as ServerMessage;
+        if (message.t === "CHALLENGE") {
+          this.onChallenge?.(message.nonce);
+          continue;
+        }
+        // Count reconnects again only once the server accepts the login,
+        // not on every TCP connect: a server that refuses it would be retried forever
+        if (message.t === "WELCOME") this.reconnectAttempts = 0;
         if (this.onMessage) {
           this.onMessage(message);
         }
       } catch (err) {
-        console.error("Failed to parse message:", err);
+        console.error("Falha ao interpretar a mensagem:", err);
       }
     }
   }
@@ -128,7 +136,7 @@ export class GameClient {
     }
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error("Max reconnect attempts reached.");
+      console.error("Número máximo de tentativas de reconexão atingido.");
       return;
     }
 
@@ -136,12 +144,12 @@ export class GameClient {
     const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
 
     console.log(
-      `Reconnecting in ${delay / 1000}s (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`
+      `Reconectando em ${delay / 1000}s (tentativa ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`
     );
 
     setTimeout(() => {
       this.connect().catch((err) => {
-        console.error("Reconnect failed:", err);
+        console.error("Falha na reconexão:", err);
       });
     }, delay);
   }

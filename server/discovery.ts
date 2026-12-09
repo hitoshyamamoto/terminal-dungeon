@@ -34,6 +34,10 @@ export class DiscoveryBeacon {
   constructor(config: BeaconConfig) {
     this.config = config;
     this.socket = dgram.createSocket("udp4");
+    // Without a listener, a UDP failure (e.g. the implicit re-bind in send()) kills the host.
+    this.socket.on("error", (err) => {
+      logger.error({ err }, "Erro no socket UDP do beacon");
+    });
     this.socket.bind(() => {
       this.socket.setBroadcast(true);
     });
@@ -45,8 +49,8 @@ export class DiscoveryBeacon {
   }
 
   start(): void {
-    logger.info("Starting UDP beacon broadcast");
-    logger.info(`Broadcasting to 255.255.255.255:${UDP_PORT} every 2 seconds`);
+    logger.info("Iniciando o anúncio UDP (beacon)");
+    logger.info(`Transmitindo para 255.255.255.255:${UDP_PORT} a cada 2 segundos`);
     this.interval = setInterval(() => this.sendBeacon(), 2000);
     // Send first beacon immediately
     this.sendBeacon();
@@ -69,7 +73,7 @@ export class DiscoveryBeacon {
       this.powershellBeacon.stop();
     }
 
-    logger.info("UDP beacon stopped");
+    logger.info("Beacon UDP parado");
   }
 
   updatePlayerCount(count: number): void {
@@ -110,9 +114,9 @@ export class DiscoveryBeacon {
     // Broadcast to LAN
     this.socket.send(buffer, UDP_PORT, "255.255.255.255", (err) => {
       if (err) {
-        logger.error("Failed to send beacon:", err);
+        logger.error({ err }, "Falha ao enviar o beacon");
       } else {
-        logger.debug(`Beacon sent: ${this.config.code} @ ${this.config.host}:${this.config.port}`);
+        logger.debug(`Beacon enviado: ${this.config.code} @ ${this.config.host}:${this.config.port}`);
       }
     });
   }
@@ -127,8 +131,11 @@ export class DiscoveryListener {
 
   constructor() {
     this.socket = dgram.createSocket("udp4");
+    this.socket.on("error", (err) => {
+      logger.error({ err }, "Erro no socket UDP do ouvinte");
+    });
     this.socket.bind(UDP_PORT, () => {
-      logger.info(`UDP listener bound to port ${UDP_PORT}`);
+      logger.info(`Ouvinte UDP vinculado à porta ${UDP_PORT}`);
     });
 
     this.socket.on("message", (msg, rinfo) => {
@@ -149,7 +156,7 @@ export class DiscoveryListener {
   }
 
   start(): void {
-    logger.info("Starting UDP discovery listener");
+    logger.info("Iniciando o ouvinte de descoberta UDP");
     this.expirationInterval = setInterval(() => this.expireLobbies(), 3000);
   }
 
@@ -158,7 +165,7 @@ export class DiscoveryListener {
       clearInterval(this.expirationInterval);
     }
     this.socket.close();
-    logger.info("UDP listener stopped");
+    logger.info("Ouvinte UDP parado");
   }
 
   private expireLobbies(): void {

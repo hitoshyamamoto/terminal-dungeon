@@ -56,7 +56,8 @@ class GameTestHelper {
       this.playerNames,
       this.doorDeck,
       this.treasureDeck,
-      this.lobby.manifest
+      this.lobby.manifest,
+      { janelaMs: 0 } // scripted players never pass: no combat window
     );
   }
 
@@ -96,7 +97,9 @@ async function createLobbyTests(): Promise<void> {
 
         assertEqual(lobby.code, code);
         assertEqual(lobby.lobbyId, lobbyId);
-        assert(lobby.players.size === 0, "Lobby should start with 0 players");
+        // Host p0 is always added by the constructor and is left out of play at start
+        assert(lobby.players.size === 1, "Lobby should start with only the host");
+        assert(lobby.players.has("p0"), "Lobby host should be p0");
       },
     },
     {
@@ -573,7 +576,7 @@ async function createCardTests(): Promise<void> {
 // ============================================================================
 
 async function runAllTests() {
-  console.log("\n🎮 Starting Complete Test Suite for Terminal Dungeon\n");
+  console.log("\nStarting Complete Test Suite for Terminal Dungeon\n");
 
   await createLobbyTests();
   await createGameInitTests();
@@ -581,7 +584,7 @@ async function runAllTests() {
   await createInteractionTests();
   await createCardTests();
 
-  console.log("\n✅ All Test Suites Completed!\n");
+  console.log("\nAll Test Suites Completed!\n");
 }
 
 runAllTests().catch(console.error);

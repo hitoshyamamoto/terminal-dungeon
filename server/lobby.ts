@@ -3,12 +3,28 @@
 // ============================================================================
 
 import { hashPassword } from "../shared/utils.js";
+import { verifyJoinProof } from "../shared/auth.js";
 import type { LobbyManifest, DeckKind } from "../shared/types.js";
 import { DEFAULT_MAX_LEVEL } from "../shared/types.js";
+
+export const MAX_FAILED_ATTEMPTS = 3;
+export const PASSWORD_LOCKOUT_MS = 5 * 60 * 1000;
 
 export interface LobbyPlayer {
   id: string;
   name: string;
+}
+
+// Each server hosts one lobby, so an empty/absent ID (direct connect) is accepted.
+export function lobbyIdAccepted(expected: string, given: string | undefined): boolean {
+  return !given || given === expected;
+}
+
+// Sent to the whole room when someone joins before the game starts
+export function avisoDeEntrada(lobby: Lobby, nome: string): string {
+  const mesa = [...lobby.players.values()].filter((p) => p.id !== lobby.hostId).map((p) => p.name);
+  const lider = lobby.players.get(lobby.lider() ?? "")?.name;
+  return `@${nome} entrou na sala. Na mesa: ${mesa.join(", ")}. Quando todos chegarem, @${lider} digita start.`;
 }
 
 export class Lobby {
@@ -20,7 +36,8 @@ export class Lobby {
   maxPlayers: number = 6;
   selectedDecks: { doors: string[]; treasures: string[] };
   manifest: LobbyManifest;
-  failedAttempts: Map<string, number> = new Map();
+  failedAttempts: Map<string, { count: number; last: number }> = new Map();
+  now: () => number = Date.now; // injectable clock for tests
   inGame: boolean = false;
 
   constructor(
@@ -28,7 +45,8 @@ export class Lobby {
     code: string,
     hostId: string,
     hostName: string,
-    passwordHash: string
+    passwordHash: string,
+    decks?: { doors: string[]; treasures: string[] }
   ) {
     this.lobbyId = lobbyId;
     this.code = code;
@@ -39,7 +57,7 @@ export class Lobby {
     this.players.set(hostId, { id: hostId, name: hostName });
 
     // Default deck selection (backwards compatible - single deck)
-    this.selectedDecks = { doors: ["door_01"], treasures: ["treasure_01"] };
+    this.selectedDecks = decks ?? { doors: ["door_01"], treasures: ["treasure_01"] };
 
     // Default manifest
     this.manifest = {
@@ -50,25 +68,43 @@ export class Lobby {
     };
   }
 
-  async verifyPassword(password: string, clientId: string): Promise<boolean> {
-    const hash = await hashPassword(password);
-
-    if (hash !== this.passwordHash) {
-      const attempts = (this.failedAttempts.get(clientId) || 0) + 1;
-      this.failedAttempts.set(clientId, attempts);
-
-      if (attempts >= 3) {
-        throw new Error(
-          "Too many failed password attempts. Temporarily blocked."
-        );
-      }
-
+  async verifyPassword(proof: string, nonce: string, clientId: string): Promise<boolean> {
+    this.checkLockout(clientId);
+    if (!verifyJoinProof(this.passwordHash, nonce, proof)) {
+      this.recordFailedAttempt(clientId);
       return false;
     }
 
     // Reset on success
     this.failedAttempts.delete(clientId);
     return true;
+  }
+
+  // Lockout is keyed by client address. Failures older than the window are forgotten.
+  private recentFailures(clientId: string): number {
+    const entry = this.failedAttempts.get(clientId);
+    if (entry && this.now() - entry.last < PASSWORD_LOCKOUT_MS) return entry.count;
+    this.failedAttempts.delete(clientId);
+    return 0;
+  }
+
+  checkLockout(clientId: string): void {
+    if (this.recentFailures(clientId) >= MAX_FAILED_ATTEMPTS) {
+      throw new Error(
+        "Muitas tentativas de senha incorretas. Bloqueado temporariamente."
+      );
+    }
+  }
+
+  recordFailedAttempt(clientId: string): void {
+    const count = this.recentFailures(clientId) + 1;
+    this.failedAttempts.set(clientId, { count, last: this.now() });
+    this.checkLockout(clientId);
+  }
+
+  // The first player to join (not the host slot): the only one who can start the game from a client
+  lider(): string | undefined {
+    return [...this.players.keys()].find((id) => id !== this.hostId);
   }
 
   addPlayer(id: string, name: string): boolean {
@@ -82,6 +118,15 @@ export class Lobby {
 
     this.players.set(id, { id, name });
     return true;
+  }
+
+  // Whisper target: "@Nome" (any case) or a player id
+  findPlayerId(target: string): string | undefined {
+    const t = target.replace(/^@/, "").toLowerCase();
+    for (const p of this.players.values()) {
+      if (p.id === t || p.name.toLowerCase() === t) return p.id;
+    }
+    return undefined;
   }
 
   removePlayer(id: string): void {
